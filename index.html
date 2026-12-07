@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Screenshot Organizer by Date</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, sans-serif; }
+    body { max-width: 720px; margin: 2.5rem auto; padding: 0 1rem; color: #0f172a; background: #f8fafc; }
+    h1 { margin-bottom: 0.25rem; font-size: 1.6rem; }
+    p { color: #475569; margin-top: 0; }
+    .box { background: #fff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 1.1rem; margin-bottom: 1.25rem; display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; }
+    button { background: #2563eb; color: #fff; border: none; padding: 0.55rem 1rem; border-radius: 6px; cursor: pointer; font-size: 0.95rem; }
+    button:hover { background: #1d4ed8; }
+    button.go { background: #16a34a; }
+    button.go:hover { background: #15803d; }
+    button:disabled { background: #94a3b8; cursor: not-allowed; }
+    #status { font-size: 0.9rem; color: #334155; }
+    ul { background: #fff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 1rem 1rem 1rem 2rem; margin: 0; }
+    ul:empty { display: none; }
+    li { margin: 0.35rem 0; font-size: 0.9rem; }
+    code { background: #f1f5f9; padding: 0.15rem 0.35rem; border-radius: 4px; }
+  </style>
+</head>
+<body>
+  <h1>Screenshot Organizer by Date</h1>
+  <p>Select your Screenshots (or Pictures) folder to group image captures into <code>YYYY-MM-DD/</code> subfolders.</p>
+  <div class="box">
+    <button id="scanBtn">1. Select Folder & Preview</button>
+    <button id="sortBtn" class="go" disabled>2. Move Into Date Folders</button>
+    <span id="status">Ready.</span>
+  </div>
+  <ul id="list"></ul>
+  <script>
+    const IMAGE_EXTS = ["png", "jpg", "jpeg", "webp"];
+    let rootHandle = null;
+    let plan = [];
+    const statusEl = document.getElementById("status");
+    const listEl = document.getElementById("list");
+    const sortBtn = document.getElementById("sortBtn");
+    function extractDateFolder(filename, lastModified) {
+      const m = filename.match(/(20\d{2})[-_.]?(\d{2})[-_.]?(\d{2})/);
+      if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+      const d = new Date(lastModified);
+      const p = (n) => String(n).padStart(2, "0");
+      return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+    }
+    function isImage(name) {
+      const ext = name.split(".").pop().toLowerCase();
+      return IMAGE_EXTS.includes(ext);
+    }
+    document.getElementById("scanBtn").addEventListener("click", async () => {
+      listEl.innerHTML = "";
+      plan = [];
+      sortBtn.disabled = true;
+      if (!window.showDirectoryPicker) {
+        statusEl.textContent = "Browser unsupported. Use Chromium, Brave, or Edge.";
+        return;
+      }
+      try {
+        rootHandle = await window.showDirectoryPicker({ mode: "readwrite" });
+        statusEl.textContent = `Scanning ${rootHandle.name}...`;
+        for await (const entry of rootHandle.values()) {
+          if (entry.kind === "file" && !entry.name.startsWith(".") && isImage(entry.name)) {
+            const file = await entry.getFile();
+            const dateFolder = extractDateFolder(entry.name, file.lastModified);
+            plan.push({ entry, file, dateFolder });
+          }
+        }
+        if (!plan.length) {
+          statusEl.textContent = "No unsorted screenshot images found.";
+          return;
+        }
+        statusEl.textContent = `Found ${plan.length} screenshot(s) ready to organize:`;
+        for (const item of plan) {
+          const li = document.createElement("li");
+          li.innerHTML = `${item.entry.name} &rarr; <code>${item.dateFolder}/</code>`;
+          listEl.appendChild(li);
+        }
+        sortBtn.disabled = false;
+      } catch (err) {
+        if (err.name !== "AbortError") statusEl.textContent = `Error: ${err.message}`;
+      }
+    });
+    sortBtn.addEventListener("click", async () => {
+      sortBtn.disabled = true;
+      let moved = 0;
+      for (const item of plan) {
+        try {
+          const targetDir = await rootHandle.getDirectoryHandle(item.dateFolder, { create: true });
+          const newHandle = await targetDir.getFileHandle(item.entry.name, { create: true });
+          const writable = await newHandle.createWritable();
+          await writable.write(item.file);
+          await writable.close();
+          await rootHandle.removeEntry(item.entry.name);
+          moved++;
+        } catch (err) {
+          console.error(item.entry.name, err);
+        }
+      }
+      listEl.innerHTML = "";
+      plan = [];
+      statusEl.textContent = `Organized ${moved} screenshot(s) into date folders.`;
+    });
+  </script>
+</body>
+</html>
